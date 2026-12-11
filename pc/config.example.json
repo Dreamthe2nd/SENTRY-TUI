@@ -1,0 +1,17 @@
+{
+  "transport_mode": "ota",
+  "com_port": "COM14",
+  "ota_host": "192.168.1.58",
+  "ota_port": 8266,
+  "ctrl_port": 5007,
+  "ota_token": "change-me-ota-token",
+  "wifi_ssid": "YOUR_WIFI_SSID",
+  "wifi_pass": "CHANGE_ME",
+  "pc_ip": "192.168.1.100",
+  "telemetry_port": 5005,
+  "audio_port": 5006,
+  "alert_distance_m": 2.5,
+  "noise_floor_dbm": -82,
+  "ping_sound": true,
+  "whisper_device": "cuda"
+}

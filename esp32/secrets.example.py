@@ -1,0 +1,14 @@
+# JARVIS Room Sentry - ESP32 Wi-Fi & Network Configuration
+WIFI_SSID = "YOUR_WIFI_SSID"
+WIFI_PASS = "YOUR_WIFI_PASSWORD"
+
+PC_IP = "192.168.1.100"
+UDP_TELEMETRY_PORT = 5005
+UDP_AUDIO_PORT = 5006
+UDP_CTRL_PORT = 5007
+OTA_PORT = 8266
+OTA_TOKEN = "change-me-ota-token"
+
+PHONE_IP = "192.168.1.XX"
+PHONE_BLE_UUID = ""
+NTFY_TOPIC = "your-ntfy-topic"

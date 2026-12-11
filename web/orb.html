@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sentry Orb</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000000;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+  }
+</style>
+</head>
+<body>
+<canvas id="orb"></canvas>
+<script>
+(() => {
+  const canvas = document.getElementById("orb");
+  window.addEventListener("load", () => {
+    const availW = window.screen.availWidth;
+    const availH = window.screen.availHeight;
+    if (
+      window.screenX + window.outerWidth > availW ||
+      window.screenX < 0 ||
+      window.screenY + window.outerHeight > availH ||
+      window.screenY < 0
+    ) {
+      window.resizeTo(320, 320);
+      window.moveTo(Math.max(16, availW - 344), Math.max(16, availH - 344));
+    }
+  });
+  const gl = canvas.getContext("webgl2", { antialias: true, alpha: false })
+          || canvas.getContext("webgl", { antialias: true, alpha: false });
+  if (!gl) return;
+
+  const isWebGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+
+  const vsSource = isWebGL2 ? `#version 300 es
+    in vec3 aPos;
+    in float aBand;
+    uniform mat4 uProj;
+    uniform float uTime;
+    uniform float uRms;
+    uniform float uBass;
+    uniform float uMid;
+    uniform float uTreble;
+    uniform float uAlert;
+    uniform float uRotY;
+    uniform float uRotX;
+    uniform float uBands[32];
+    out float vDepth;
+    out float vEnergy;
+    out float vAlert;
+
+    void main() {
+      float cy = cos(uRotY), sy = sin(uRotY);
+      float cx = cos(uRotX), sx = sin(uRotX);
+
+      vec3 p = aPos;
+      // Rotate Y then X
+      vec3 p1 = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+      vec3 p2 = vec3(p1.x, p1.y * cx - p1.z * sx, p1.y * sx + p1.z * cx);
+
+      int idx = clamp(int(aBand), 0, 31);
+      float bandE = uBands[idx];
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float lon = atan(p.z, p.x);
+
+      float harmonic = sin(lat * 4.0 + uTime * 2.4) * cos(lon * 3.0 - uTime * 1.9);
+      float ripple = harmonic * (0.045 + uMid * 0.14 + uTreble * 0.12 + uRms * 0.12);
+      float radius = 0.88 + uBass * 0.20 + bandE * 0.18 + uRms * 0.14 + ripple;
+
+      vec3 displaced = p2 * radius;
+      displaced.z -= 2.65;
+
+      gl_Position = uProj * vec4(displaced, 1.0);
+      vDepth = clamp((p2.z + 1.0) * 0.5, 0.0, 1.0);
+      vEnergy = clamp(bandE * 0.7 + uRms * 0.5, 0.0, 1.0);
+      vAlert = uAlert;
+      gl_PointSize = mix(1.8, 4.4, vDepth) * (1.0 + vEnergy * 0.45);
+    }
+  ` : `
+    attribute vec3 aPos;
+    attribute float aBand;
+    uniform mat4 uProj;
+    uniform float uTime;
+    uniform float uRms;
+    uniform float uBass;
+    uniform float uMid;
+    uniform float uTreble;
+    uniform float uAlert;
+    uniform float uRotY;
+    uniform float uRotX;
+    varying float vDepth;
+    varying float vEnergy;
+    varying float vAlert;
+
+    void main() {
+      float cy = cos(uRotY), sy = sin(uRotY);
+      float cx = cos(uRotX), sx = sin(uRotX);
+      vec3 p = aPos;
+      vec3 p1 = vec3(p.x * cy + p.z * sy, p.y, -p.x * sy + p.z * cy);
+      vec3 p2 = vec3(p1.x, p1.y * cx - p1.z * sx, p1.y * sx + p1.z * cx);
+      float lat = asin(clamp(p.y, -1.0, 1.0));
+      float lon = atan(p.z, p.x);
+      float harmonic = sin(lat * 4.0 + uTime * 2.4) * cos(lon * 3.0 - uTime * 1.9);
+      float ripple = harmonic * (0.045 + uMid * 0.14 + uTreble * 0.12 + uRms * 0.12);
+      float radius = 0.88 + uBass * 0.20 + uRms * 0.18 + ripple;
+      vec3 displaced = p2 * radius;
+      displaced.z -= 2.65;
+      gl_Position = uProj * vec4(displaced, 1.0);
+      vDepth = clamp((p2.z + 1.0) * 0.5, 0.0, 1.0);
+      vEnergy = clamp(uRms * 0.8, 0.0, 1.0);
+      vAlert = uAlert;
+      gl_PointSize = mix(1.8, 4.4, vDepth) * (1.0 + vEnergy * 0.45);
+    }
+  `;
+
+  const fsSource = isWebGL2 ? `#version 300 es
+    precision mediump float;
+    in float vDepth;
+    in float vEnergy;
+    in float vAlert;
+    out vec4 fragColor;
+
+    void main() {
+      vec2 c = gl_PointCoord - vec2(0.5);
+      float d = dot(c, c);
+      if (d > 0.25) discard;
+      float alpha = smoothstep(0.25, 0.02, d) * mix(0.28, 0.96, vDepth);
+
+      vec3 edgeCol = vec3(0.008, 0.518, 0.780);   // #0284C7
+      vec3 midCol  = vec3(0.220, 0.741, 0.973);   // #38BDF8
+      vec3 coreCol = vec3(0.878, 0.949, 0.996);   // #E0F2FE
+      vec3 alertCol = vec3(0.984, 0.443, 0.522);  // #FB7185
+
+      vec3 col = vDepth < 0.5
+        ? mix(edgeCol, midCol, vDepth * 2.0)
+        : mix(midCol, coreCol, (vDepth - 0.5) * 2.0);
+      col = mix(col, alertCol, vAlert * 0.75);
+      col += vec3(0.10, 0.18, 0.25) * vEnergy;
+
+      fragColor = vec4(col, alpha);
+    }
+  ` : `
+    precision mediump float;
+    varying float vDepth;
+    varying float vEnergy;
+    varying float vAlert;
+
+    void main() {
+      vec2 c = gl_PointCoord - vec2(0.5);
+      float d = dot(c, c);
+      if (d > 0.25) discard;
+      float alpha = smoothstep(0.25, 0.02, d) * mix(0.28, 0.96, vDepth);
+      vec3 edgeCol = vec3(0.008, 0.518, 0.780);
+      vec3 midCol  = vec3(0.220, 0.741, 0.973);
+      vec3 coreCol = vec3(0.878, 0.949, 0.996);
+      vec3 alertCol = vec3(0.984, 0.443, 0.522);
+      vec3 col = vDepth < 0.5
+        ? mix(edgeCol, midCol, vDepth * 2.0)
+        : mix(midCol, coreCol, (vDepth - 0.5) * 2.0);
+      col = mix(col, alertCol, vAlert * 0.75);
+      gl_FragColor = vec4(col, alpha);
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSource));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSource));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  // 2,500 Fibonacci lattice sphere points
+  const N = 2500;
+  const positions = new Float32Array(N * 3);
+  const bandAttr = new Float32Array(N);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < N; i++) {
+    const y = 1 - (i / (N - 1)) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = golden * i;
+    positions[i * 3] = Math.cos(theta) * r;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = Math.sin(theta) * r;
+    bandAttr[i] = Math.floor(((y + 1) * 0.5) * 31.99);
+  }
+
+  const posBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+
+  const bandBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, bandBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, bandAttr, gl.STATIC_DRAW);
+  const aBand = gl.getAttribLocation(prog, "aBand");
+  if (aBand >= 0) {
+    gl.enableVertexAttribArray(aBand);
+    gl.vertexAttribPointer(aBand, 1, gl.FLOAT, false, 0, 0);
+  }
+
+  const uProj = gl.getUniformLocation(prog, "uProj");
+  const uTime = gl.getUniformLocation(prog, "uTime");
+  const uRms = gl.getUniformLocation(prog, "uRms");
+  const uBass = gl.getUniformLocation(prog, "uBass");
+  const uMid = gl.getUniformLocation(prog, "uMid");
+  const uTreble = gl.getUniformLocation(prog, "uTreble");
+  const uAlert = gl.getUniformLocation(prog, "uAlert");
+  const uRotY = gl.getUniformLocation(prog, "uRotY");
+  const uRotX = gl.getUniformLocation(prog, "uRotX");
+  const uBands = gl.getUniformLocation(prog, "uBands");
+
+  function perspective(fovRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, 2 * far * near * nf, 0
+    ]);
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+  let targetRms = 0;
+  let smoothRms = 0;
+  let targetBands = new Float32Array(32);
+  let smoothBands = new Float32Array(32);
+  let targetAlert = 0;
+  let smoothAlert = 0;
+  let rotY = 0;
+
+  function connectWS() {
+    const ws = new WebSocket("ws://127.0.0.1:8766");
+    ws.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        targetRms = Math.min(1.0, Math.max(0.0, Number(d.rms || 0)));
+        targetAlert = d.alert ? 1.0 : 0.0;
+        if (Array.isArray(d.bands)) {
+          for (let i = 0; i < 32; i++) {
+            targetBands[i] = Math.min(1.0, Math.max(0.0, Number(d.bands[i] || 0)));
+          }
+        }
+      } catch (_) {}
+    };
+    ws.onclose = () => setTimeout(connectWS, 1500);
+    ws.onerror = () => ws.close();
+  }
+  connectWS();
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    smoothRms += (targetRms - smoothRms) * 0.22;
+    smoothAlert += (targetAlert - smoothAlert) * 0.12;
+    for (let i = 0; i < 32; i++) {
+      smoothBands[i] += (targetBands[i] - smoothBands[i]) * 0.25;
+    }
+
+    let bass = 0, mid = 0, treble = 0;
+    for (let i = 0; i < 8; i++) bass += smoothBands[i];
+    for (let i = 8; i < 20; i++) mid += smoothBands[i];
+    for (let i = 20; i < 32; i++) treble += smoothBands[i];
+    bass /= 8; mid /= 12; treble /= 12;
+
+    rotY += dt * (0.35 + smoothRms * 1.65 + bass * 0.9);
+    const rotX = 0.24 * Math.sin(now * 0.0007);
+
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.uniformMatrix4fv(uProj, false, perspective(0.82, canvas.width / canvas.height, 0.1, 20.0));
+    gl.uniform1f(uTime, now * 0.001);
+    gl.uniform1f(uRms, smoothRms);
+    gl.uniform1f(uBass, bass);
+    gl.uniform1f(uMid, mid);
+    gl.uniform1f(uTreble, treble);
+    gl.uniform1f(uAlert, smoothAlert);
+    gl.uniform1f(uRotY, rotY);
+    gl.uniform1f(uRotX, rotX);
+    if (uBands) gl.uniform1fv(uBands, smoothBands);
+
+    gl.drawArrays(gl.POINTS, 0, N);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

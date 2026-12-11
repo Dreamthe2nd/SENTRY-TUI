@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local secrets & runtime config
+esp32/secrets.py
+pc/config.json
+pc/devices.json
+
+# Runtime logs & scratch files
+logs/
+esp32/Untitled-1.html
